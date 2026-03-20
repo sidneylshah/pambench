@@ -1,0 +1,53 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+*.egg-info/
+dist/
+build/
+*.egg
+.eggs/
+
+# Virtual environments
+.venv/
+venv/
+env/
+*-env/
+
+# Jupyter
+.ipynb_checkpoints/
+*.ipynb_checkpoints
+
+# Data files — keep out of version control
+*.mat
+*.npy
+*.npz
+/datasets/
+Downloads/
+
+# Plots & outputs
+*.png
+*.pdf
+pam_result.*
+
+# OS
+.DS_Store
+Thumbs.db
+
+# IDE / local tooling
+.vscode/
+.idea/
+.claude/
+pyrightconfig.json
+
+# Test cache
+.pytest_cache/
+
+# JAX / XLA cache
+.jax_cache/
+jax_cache/
+
+# Misc
+*.log
+*.tmp
