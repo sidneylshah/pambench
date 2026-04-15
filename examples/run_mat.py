@@ -45,7 +45,7 @@ tea_image = pambench.TEA()(data, grid)
 jax.block_until_ready(tea_image); print(f"{time.perf_counter() - t0:.1f}s")
 
 print("Running RCB...", end=" ", flush=True); t0 = time.perf_counter()
-rcb_image = pambench.RCB(epsilon=3, n_newton=10, diagonal_loading=0.003)(data, grid)
+rcb_image = pambench.RCB(epsilon=3, n_newton=10, delta=0.003)(data, grid)
 jax.block_until_ready(rcb_image); print(f"{time.perf_counter() - t0:.1f}s")
 
 print("Running ATP...", end=" ", flush=True); t0 = time.perf_counter()

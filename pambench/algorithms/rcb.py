@@ -1,4 +1,4 @@
-"""Robust Capon Beamforming (RCB-PAM).
+"""Robust Capon Beamforming (RCB-PAM). 
 
 # Coviello et al 2015: Passive acoustic mapping utilizing optimal beamforming in ultrasound therapy monitoring
 """
@@ -23,36 +23,49 @@ _CAPON_WEIGHT_EPS       = 1e-30  # avoids /0 in the Capon weight denominator â�
 class RCB(DelayAndSumAlgorithm):
     """Capon beamformer with steering-vector uncertainty set
 
-    epsilon : float           Uncertainty bound ε 
-    n_newton : int            Newton iterations to solve for the Lagrange multiplier λ
-    diagonal_loading : float  Regularisation δ added to the diagonal of Rs
+    epsilon  : float  Uncertainty bound ε
+    delta    : float  Regularisation δ added to the diagonal of Rs
+    n_newton : int    Newton iterations to solve for the Lagrange multiplier λ
+    use_scf  : bool   Weight beamformed power by Sign Coherence Factor
+    scf_p    : float  SCF exponent; ignored when use_scf=False
     """
 
-    def __init__(self, epsilon: float, n_newton: int, diagonal_loading: float) -> None:
-        self.epsilon          = float(epsilon)
-        self.n_newton         = int(n_newton)
-        self.diagonal_loading = float(diagonal_loading)
+    def __init__(self, epsilon: float, delta: float = 0.001, n_newton: int = 15,
+                 use_scf: bool = False, scf_p: float = 1.0) -> None:
+        self.epsilon  = float(epsilon)
+        self.delta    = float(delta)
+        self.n_newton = int(n_newton)
+        self.use_scf  = use_scf
+        self.scf_p    = scf_p
+
+    def _steering_vector(self, a_bar: jax.Array, eigenvalues: jax.Array,
+                         U: jax.Array, n_elem: int) -> jax.Array:
+        """Return the steering vector passed to the RCB solver.
+        Override in subclasses to apply subspace projection or other modifications.
+        """
+        return a_bar
 
     def _process_pixel(self, delayed_signals: jax.Array, in_bounds: jax.Array) -> jax.Array:
         n_elem = delayed_signals.shape[0]
 
-        # sample covariance 
+        # sample covariance
         Rs = delayed_signals @ delayed_signals.T
-        if self.diagonal_loading > 0:
-            Rs = Rs + self.diagonal_loading * jnp.eye(n_elem)
+        Rs = Rs + self.delta * jnp.eye(n_elem)
 
         eigenvalues, U = jnp.linalg.eigh(Rs)           # Rs = U Λ Uᵀ, eigenvalues ascending
 
         a_bar = jnp.ones(n_elem)                         # nominal steering vector (uniform array)
-        Z = U.T @ a_bar                                  # projections onto eigenvectors
+        a = self._steering_vector(a_bar, eigenvalues, U, n_elem)
+
+        Z = U.T @ a                                      # projections onto eigenvectors
         gamma_max = eigenvalues[-1]
         gamma_min = jnp.maximum(eigenvalues[0], gamma_max * _EIGENVALUE_FLOOR_RATIO)
-        norm_a_bar = jnp.sqrt(jnp.sum(a_bar ** 2))
+        norm_a = jnp.sqrt(jnp.sum(a ** 2))
         sqrt_eps = jnp.sqrt(self.epsilon)
 
         # bracket λ: the constraint f(λ) = ||â(λ)||² − ε = 0 is monotone in λ
-        lam_lo = jnp.maximum((norm_a_bar - sqrt_eps) / (gamma_max * sqrt_eps + _BRACKET_STABILITY_EPS), 1e-8)
-        lam_hi = jnp.maximum((norm_a_bar - sqrt_eps) / (gamma_min * sqrt_eps + _BRACKET_STABILITY_EPS), lam_lo)
+        lam_lo = jnp.maximum((norm_a - sqrt_eps) / (gamma_max * sqrt_eps + _BRACKET_STABILITY_EPS), 1e-8)
+        lam_hi = jnp.maximum((norm_a - sqrt_eps) / (gamma_min * sqrt_eps + _BRACKET_STABILITY_EPS), lam_lo)
 
         def newton_step(lam, _):
             denom = 1 + lam * eigenvalues                               # diagonal of (I + λΛ)
@@ -62,8 +75,8 @@ class RCB(DelayAndSumAlgorithm):
 
         lam, _ = jax.lax.scan(newton_step, (lam_lo + lam_hi) / 2, None, length=self.n_newton)
 
-        # robust steering vector: â = ā − U(I + λΛ)⁻¹Uᵀā, then normalize to ||â||² = N
-        a_hat = a_bar - U @ (Z / (1 + lam * eigenvalues))
+        # robust steering vector: â = a − U(I + λΛ)⁻¹Uᵀa, then normalize to ||â||² = N
+        a_hat = a - U @ (Z / (1 + lam * eigenvalues))
         a_hat = a_hat * jnp.sqrt(n_elem) / (jnp.linalg.norm(a_hat) + _NORM_EPS)
 
         # Rs⁻¹â via eigendecomposition (avoids forming the explicit inverse)
@@ -73,4 +86,15 @@ class RCB(DelayAndSumAlgorithm):
         w = inv_R_a / (a_hat.T @ inv_R_a + _CAPON_WEIGHT_EPS)
 
         q = w @ delayed_signals                         # beamformed signal [n_time]
-        return jnp.sum(q ** 2)
+
+        if self.use_scf:
+            s = jnp.where(in_bounds, delayed_signals, 0.0)
+            signs = jnp.sign(s)
+            n_valid = jnp.sum(in_bounds, axis=0).clip(1)
+            mean_sign = jnp.sum(signs * in_bounds, axis=0) / n_valid  # E[sign] per sample
+            std = jnp.sqrt(jnp.clip(1 - mean_sign ** 2, 0, 1))       # sign std dev
+            scf = (1 - std) ** self.scf_p
+            return jnp.sum(scf * q ** 2)
+        else:
+            return jnp.sum(q ** 2)
+

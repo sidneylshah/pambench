@@ -107,7 +107,10 @@ def simulate(
         )
 
     t_axis = jnp.arange(Nt) * dt
-    pulse = jnp.where(t_axis < n_periods / fc, jnp.sin(2 * jnp.pi * fc * t_axis), 0.0)
+    pulse_duration = n_periods/fc
+    hann_window = 0.5* (1.0-jnp.cos(2 * jnp.pi * t_axis / pulse_duration))
+    gate = jnp.where(t_axis <pulse_duration, 1.0, 0.0 )
+    pulse = jnp.sin(2*jnp.pi*fc*t_axis)*hann_window*gate
 
     rx_signals = jnp.zeros((n_rx, Nt))
     ground_truth_pos = []

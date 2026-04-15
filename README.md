@@ -10,9 +10,18 @@ This library accompanies the paper introducing Axial Temporal Position (ATP) bea
 
 | Algorithm | Class | Description |
 |-----------|-------|-------------|
-| Time Exposure Acoustics | `TEA` | Coherent delay-and-sum energy integration |
-| Robust Capon Beamforming | `RCB` | Minimum variance with steering-vector uncertainty |
+| Time Exposure Acoustics | `TEA` | Coherent delay-and-sum energy integration; supports Coherence Factor (CF) and Sign Coherence Factor (SCF) weighting |
+| Robust Capon Beamforming | `RCB` | Minimum variance with steering-vector uncertainty; supports Sign Coherence Factor (SCF) weighting |
 | Axial Temporal Position | `ATP` | Absolute arrival-time gating with integration window |
+
+### Coherence Weighting
+
+Both TEA and RCB support optional coherence-based weighting to suppress incoherent noise:
+
+- **Coherence Factor (CF)**: Applied per time sample in TEA. Weights each sample by the ratio of coherent to total power.
+- **Sign Coherence Factor (SCF)**: Applied per time sample in both TEA and RCB. Weights by the consistency of signal signs across array elements.
+
+Enable with `coherence="cf"` or `coherence="scf"` in TEA, or `use_scf=True` in RCB.
 
 ---
 
@@ -42,7 +51,7 @@ grid = pambench.Grid(x_min=-0.02, x_max=0.02, nx=140,
 
 # Run algorithms
 tea_image = pambench.TEA()(data, grid)
-rcb_image = pambench.RCB(epsilon=3, n_newton=10, diagonal_loading=0.0)(data, grid)
+rcb_image = pambench.RCB(epsilon=3, n_newton=10, delta=0.0)(data, grid)
 atp_image = pambench.ATP(fc=500e3, cycle_no=1)(data, grid)
 
 # Visualize

@@ -54,4 +54,25 @@ def _fwhm_1d(profile: np.ndarray, spacing: float) -> float:
     while hi < len(profile) - 1 and profile[hi + 1] >= half:
         hi += 1
 
-    return float((hi - lo) * spacing)
+    # 2. Sub-pixel interpolation for the lower bound
+    if lo == 0:
+        exact_lo = 0.0
+    else:
+        y0 = float(profile[lo - 1])  # The pixel just below the threshold
+        y1 = float(profile[lo])      # The pixel just above the threshold
+        # Calculate exactly how far along the line between y0 and y1 the 'half' value sits
+        fraction = (half - y0) / (y1 - y0) if y1 != y0 else 0.0
+        exact_lo = (lo - 1) + fraction
+
+    # 3. Sub-pixel interpolation for the upper bound
+    if hi == len(profile) - 1:
+        exact_hi = float(hi)
+    else:
+        y0 = float(profile[hi])      # The pixel just above the threshold
+        y1 = float(profile[hi + 1])  # The pixel just below the threshold
+        # Calculate exactly how far along the line between y0 and y1 the 'half' value sits
+        fraction = (half - y0) / (y1 - y0) if y1 != y0 else 0.0
+        exact_hi = hi + fraction
+
+    # 4. Return the exact fractional distance converted to millimeters
+    return float((exact_hi - exact_lo) * spacing)
