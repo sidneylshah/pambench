@@ -18,10 +18,7 @@ env/
 # Jupyter
 .ipynb_checkpoints/
 *.ipynb_checkpoints
-examples/validation.ipynb
-ml_project
-ml_localization (old)
-benchmarks
+
 # Data files — keep out of version control
 *.mat
 *.npy
