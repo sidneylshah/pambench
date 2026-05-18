@@ -35,6 +35,7 @@ def simulate(
     rx_lat_max_mm: float = 19.0,
     snr_dB: float = 60.0,
     seed: int = 0,
+    harmonics: list[tuple[int, float]] | None = None,
 ) -> tuple[PamData, dict]:
     """Simulate passive acoustic mapping channel data.
 
@@ -71,6 +72,9 @@ def simulate(
         Use 200 for near-noiseless data.
     seed:
         JAX PRNG seed for reproducible noise.
+    harmonics:
+        Optional list of ``(n, amplitude)`` pairs adding ``amplitude * sin(2π·n·fc·t)``
+        to the pulse carrier. E.g. ``[(2, 0.10), (3, 0.05)]``. Defaults to no harmonics.
 
     Returns
     -------
@@ -110,23 +114,33 @@ def simulate(
     pulse_duration = n_periods/fc
     hann_window = 0.5* (1.0-jnp.cos(2 * jnp.pi * t_axis / pulse_duration))
     gate = jnp.where(t_axis <pulse_duration, 1.0, 0.0 )
-    pulse = jnp.sin(2*jnp.pi*fc*t_axis)*hann_window*gate
+    carrier = jnp.sin(2*jnp.pi*fc*t_axis)
+    if harmonics:
+        for n, amp in harmonics:
+            if n * fc >= fs / 2:
+                raise ValueError(
+                    f"Harmonic {n}×fc={n*fc:.0f} Hz exceeds Nyquist ({fs/2:.0f} Hz)"
+                )
+            carrier = carrier + amp * jnp.sin(2*jnp.pi*n*fc*t_axis)
+    pulse = carrier * hann_window * gate
 
-    rx_signals = jnp.zeros((n_rx, Nt))
-    ground_truth_pos = []
+    ground_truth_pos = [[lat * 1e-3, dep * 1e-3] for dep, lat, _, _ in sources]
 
-    for depth_mm, lateral_mm, amplitude, delay_s in sources:
-        depth_m = depth_mm * 1e-3
-        lateral_m = lateral_mm * 1e-3
+    depths_m   = jnp.array([d * 1e-3 for d, _, _, _ in sources])
+    laterals_m = jnp.array([l * 1e-3 for _, l, _, _ in sources])
+    amplitudes = jnp.array([a       for _, _, a, _ in sources])
+    delays_s   = jnp.array([d       for _, _, _, d in sources])
 
-        fired_pulse = jnp.roll(pulse, int(round(delay_s * fs)))
-
+    def _simulate_one_source(depth_m, lateral_m, amplitude, delay_s):
+        fire_shift = jnp.round(delay_s * fs).astype(int)
+        fired_pulse = jnp.roll(pulse, fire_shift)
         dist = jnp.sqrt((rx_x_m - lateral_m) ** 2 + (rx_y_m - depth_m) ** 2)
-        delay_indices = jnp.round(dist / (c * dt)).astype(int)
+        delay_indices = jnp.round(dist / (c * dt)).astype(int)  # only non-differentiable line
         delayed = jax.vmap(jnp.roll, in_axes=(None, 0))(fired_pulse, delay_indices)
-        rx_signals = rx_signals + delayed * amplitude * (dist + _DIST_GUARD)[:, None] ** -0.5
+        return delayed * amplitude * (dist + _DIST_GUARD)[:, None] ** -0.5
 
-        ground_truth_pos.append([lateral_m, depth_m])
+    contributions = jax.jit(jax.vmap(_simulate_one_source))(depths_m, laterals_m, amplitudes, delays_s)
+    rx_signals = jnp.sum(contributions, axis=0)
 
     peak = jnp.max(jnp.abs(rx_signals))
     noise_std = peak / (10.0 ** (snr_dB / 20.0))
